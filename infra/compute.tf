@@ -69,12 +69,24 @@ resource "aws_launch_template" "app" {
   image_id      = data.aws_ami.al2023.id
   instance_type = var.instance_type
   user_data     = local.user_data
+  key_name      = "todoai-build-key" # debug access (SSM agent not registering)
 
   iam_instance_profile {
     name = aws_iam_instance_profile.ec2.name
   }
 
   vpc_security_group_ids = [aws_security_group.app.id]
+
+  # AL2023 AMI default root is 2 GB — not enough to pull the node-based image
+  block_device_mappings {
+    device_name = "/dev/xvda"
+
+    ebs {
+      volume_size           = 16
+      volume_type           = "gp3"
+      delete_on_termination = true
+    }
+  }
 
   metadata_options {
     http_endpoint = "enabled"

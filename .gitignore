@@ -1,6 +1,7 @@
 # Terraform - never commit state or secrets
 *.tfstate
 *.tfstate.*
+tfplan*
 .terraform/
 crash.log
 crash.*.log

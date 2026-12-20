@@ -3,7 +3,8 @@
 **Завдання:** створити Docker image → завантажити в ECR → Terraform: ALB + autoscaling → публічний доступ через Route53 за іменем.
 Джерело застосунку: https://github.com/macnaer/ToDoAI (React + Vite SPA, порт 80)
 
-> **Статус: ВИКОНАНО ~60%, роботу призупинено для продовження.** Див. розділ «Що зроблено» і «Продовження».
+> **Статус: ВИКОНАНО 100% ✅ (20.12.2026).** `http://todo.podguvm.pp.ua` → HTTP 200.
+> Див. `docs/VERIFICATION.md` (чек-лист пройдено) і `docs/CLEANUP.md` (обов'язкове видалення після екзамену!).
 
 ## Параметри
 
@@ -46,36 +47,20 @@ ECR «todoai» ← образ збирається на build-EC2 (AL2023, user-
 5. **Terraform-конфіги готові** (`infra/`, валідні, `ecr_repository_uri` у tfvars заповнено) — але **ЩЕ НЕ ЗАПУКАЛИСЬ**.
 6. **Документи:** task, plan, verification, cleanup, скіл, build-скрипти.
 
-## Що НЕ зроблено / блокери ⏳
+## Що зроблено в сесії 20.12.2026 (фініш) ✅
 
-| # | Завдання | Дія для продовження |
-|---|---|---|
-| 1 | **Образ у ECR** | `aws ecr list-images --region eu-north-1 --repository-name todoai` — поки `[]`. Якщо й досі порожньо: з'ясувати стан збірки (див. нижче «Діагностика build-EC2»), при потребі перезапустити інстанс |
-| 2 | **Делегація NS у pp.ua** | У панелі pp.ua для `podguvm.pp.ua` вказати 4 NS вище (дія користувача). Перевірка: `Resolve-DnsName podguvm.pp.ua -Type NS` |
-| 3 | **Terraform apply** | `cd exam-workspace\exam\infra` → `terraform plan` (показати користувачу) → `terraform apply` |
-| 4 | **Alias-запис** | Створюється автоматично з apply (data source зони вже бачить `podguvm.pp.ua`) |
-| 5 | **Верифікація** | Заповнити `docs/VERIFICATION.md`; фінальний тест: `curl http://todo.podguvm.pp.ua` → 200 |
-| 6 | **Push документів** | Цей коміт; авторизація: `gh auth login` (обрано раніше) або діалог Git Credential Manager |
+1. **Середовище відновлено на новій машині:** AWS CLI v2 (winget), ключі `Val` у `~\.aws\`, `terraform init/validate` Success.
+2. **Крок 1–2 (образ у ECR):** виявлено причину невдач — **кореневий диск AMI 2 GB**, `docker pull` падав з `no space left on device`. Терміновано старі build-інстанси, запущено новий (`build\build-userdata.sh`, диск 16 GB) → **`BUILD_OK`**, образ `todoai:latest` у ECR ✅.
+3. **Крок 3:** `terraform plan` (20 to add) → `terraform apply` → **20 ресурсів створено** (VPC, 2 subnets, IGW, SG, Launch Template, ALB, TG, ASG 1/2/3, target-tracking CPU 70%, listener :80). У launch template додано `block_device_mappings` 16 GB gp3 + key pair для діагностики.
+4. **Крок 4:** alias A-запис `todo.podguvm.pp.ua` → ALB створено; делегація NS у pp.ua вже виконана.
+5. **Верифікація:** 2/2 таргети `healthy`, `curl http://todo.podguvm.pp.ua` → **HTTP 200**. Заповнено `docs/VERIFICATION.md`.
 
-### Діагностика build-EC2 (для продовження)
+### Відомі проблеми (для майбутнього)
 
-Стан: інстанс `i-0556480680f829bb0` running, user-data мав виконати збірку та вивести маркери `BUILD_OK`/`BUILD_FAIL` у консоль.
-
-Відомі проблеми під час роботи:
-- **SSM не реєструвався** на жодному інстансі (`describe-instance-information` → `None`), хоча роль має `AmazonSSMManagedInstanceCore` — перевірити агента (причина невідома; можливо, політика для ролі не поширилась вчасно або агент не запущений).
-- **`aws ec2 get-console-output`** ламається на символі `→` (charmap) → виправлено через `$env:PYTHONUTF8='1'`, але декод base64 вдався лише частково. Наступного разу: витягувати лише символи `[A-Za-z0-9+/=]` з поля Output перед `FromBase64String`, або використати SSH (створити key pair).
-- Ймовірні причини невдачі збірки: помилка `docker build` (npm), недоступність Docker Hub, чи cloud-init ще виконується.
-
-**Швидкий повторний запуск збірки (якщо образу немає):** термінувати `i-0556480680f829bb0` і запустити новий інстанс з тим самим user-data — готовий скрипт у `build\launch-build-ec2.ps1` (виправлений: JSON через `file://`, waiter-цикл, серіалізація параметрів) або вручну:
-
-```powershell
-aws ec2 run-instances --region eu-north-1 --image-id ami-082a2016095c22105 `
-  --instance-type t3.micro --subnet-id subnet-0536612dc3abe3b42 `
-  --security-group-ids sg-098a7666ddb7833c4 `
-  --iam-instance-profile Name=todoai-build-profile `
-  --user-data file://$env:TEMP\build-userdata.sh `
-  --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=todoai-build}]'
-```
+- **SSM-агент не реєструвався** на жодному інстансі (причина невідома: роль і `AmazonSSMManagedInstanceCore` на місці). Обхід — SSH через key pair `todoai-build-key`.
+- **EC2 Instance Connect** ключ надсилався успішно, але sshd відкидав ключ (невідомо чому).
+- `aws ec2 get-console-output` на цій машині не віддає Output для app-інстансів.
+- Політики `Val` оновлено: додано `ElasticLoadBalancingFullAccess`, `AutoScalingFullAccess` (потрібні Terraform) + inline `ec2-instance-connect-ssh`. Група `Demo` дає EC2/ECR/SSM FullAccess.
 
 ## Структура репозиторію
 
@@ -94,5 +79,5 @@ docs/CLEANUP.md           # ВИДАЛЕННЯ всіх ресурсів піс�
 
 ## Вартість поки працює
 
-ALB ≈ $0.54/день + t3.micro ×2 ≈ $0.50/день + build-EC2 ≈ $0.24/день + hosted zone $0.50/міс.
+ALB ≈ $0.54/день + t3.micro ×2 ≈ $0.50/день + hosted zone $0.50/міс. (build-інстанс терміновано після збірки).
 Після екзамену — `docs/CLEANUP.md` (термінувати інстанси, `terraform destroy`, видалити ECR, role/profile, SG).
