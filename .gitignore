@@ -1,0 +1,20 @@
+# Terraform - never commit state or secrets
+*.tfstate
+*.tfstate.*
+.terraform/
+crash.log
+crash.*.log
+
+# AWS credentials
+.aws/
+credentials
+*.pem
+*.key
+
+# Node
+node_modules/
+dist/
+
+# OS
+Thumbs.db
+.DS_Store
